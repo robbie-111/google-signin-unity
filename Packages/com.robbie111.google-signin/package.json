@@ -3,7 +3,7 @@
     "version": "1.0.0",
     "displayName": "Google Sign-In for Unity",
     "description": "Google Sign-In for Unity. Android uses CredentialManager + AuthorizationClient, iOS uses GIDSignIn, and Editor/Standalone uses a loopback OAuth flow.",
-    "unity": "2021.3",
+    "unity": "2022.3",
     "license": "Apache-2.0",
     "repository": {
         "type": "git",
@@ -17,7 +17,7 @@
     ],
     "dependencies": {
         "com.unity.nuget.newtonsoft-json": "3.2.1",
-        "com.google.external-dependency-manager": "1.2.187"
+        "com.unity.external-dependency-manager": "2.1.1"
     },
     "samples": [
         {

@@ -52,12 +52,12 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Helper class used by the native C++ code to interact with Google Sign-in API.
  * The general flow is
- * Call configure, then one of signInLegacy or signIn.
+ * Call configure, then signIn.
  */
 public class GoogleSignInHelper {
 
@@ -73,7 +73,7 @@ public class GoogleSignInHelper {
 
   private static CancellationSignal cancellationSignal;
   private static Task<AuthorizationResult> task;
-  private static Function<Boolean, Task<AuthorizationResult>> signInFunction;
+  private static Supplier<Task<AuthorizationResult>> signInFunction;
   public static boolean isPending() {
     return task != null && !task.isComplete() && !task.isCanceled();
   }
@@ -116,8 +116,6 @@ public class GoogleSignInHelper {
   /**
    * Sets the configuration of the sign-in api that should be used.
    *
-   * @param useGamesConfig     - true if the GAMES_CONFIG should be used when
-   *                           signing-in.
    * @param webClientId        - the web client id of the backend server
    *                           associated with this application.
    * @param requestAuthCode    - true if a server auth code is needed. This also
@@ -126,10 +124,13 @@ public class GoogleSignInHelper {
    * @param forceRefreshToken  - true to force a refresh token when using the
    *                           server auth code.
    * @param requestEmail       - true if email address of the user is requested.
-   * @param requestIdToken     - true if an id token for the user is requested.
-   * @param hideUiPopups       - prefer immediately available credentials; the
-   *                           non-legacy path also filters to authorized accounts
-   *                           and permits automatic selection. UI may still appear.
+   * @param hideUiPopups       - bottom sheet only: prefer immediately available
+   *                           credentials, filter to authorized accounts and
+   *                           permit automatic selection. UI may still appear.
+   *                           Ignored for the popup UI.
+   * @param useBottomSheet     - true for the Credential Manager bottom sheet
+   *                           (GetGoogleIdOption), false for the "Sign in with
+   *                           Google" popup (GetSignInWithGoogleOption).
    * @param defaultAccountName - retained for the shared configuration contract;
    *                           account hints are unsupported and ignored on Android.
    * @param additionalScopes   - additional API scopes to request when
@@ -139,21 +140,20 @@ public class GoogleSignInHelper {
    *                           to correlate the response with the request.
    */
   public static void configure(
-          boolean useGamesConfig,
           String webClientId,
           boolean requestAuthCode,
           boolean forceRefreshToken,
           boolean requestEmail,
-          boolean requestIdToken,
           boolean hideUiPopups,
+          boolean useBottomSheet,
           String defaultAccountName,
           String[] additionalScopes,
           IListener requestHandle) {
     logDebug("TokenFragment.configure called");
 
-    signInFunction = new Function<Boolean, Task<AuthorizationResult>>() {
+    signInFunction = new Supplier<Task<AuthorizationResult>>() {
       @Override
-      public Task<AuthorizationResult> apply(@NonNull Boolean legacy) {
+      public Task<AuthorizationResult> get() {
         if(isPending()) {
           TaskCompletionSource<AuthorizationResult> source = new TaskCompletionSource<>();
           source.trySetException(new Exception("Last task still pending"));
@@ -163,9 +163,9 @@ public class GoogleSignInHelper {
         cancellationSignal = new CancellationSignal();
 
         GetCredentialRequest.Builder getCredentialRequestBuilder = new GetCredentialRequest.Builder()
-                .setPreferImmediatelyAvailableCredentials(hideUiPopups);
+                .setPreferImmediatelyAvailableCredentials(useBottomSheet && hideUiPopups);
 
-        if(legacy) {
+        if(!useBottomSheet) {
           GetSignInWithGoogleOption.Builder getSignInWithGoogleOptionBuilder = new GetSignInWithGoogleOption.Builder(webClientId);
           getCredentialRequestBuilder.addCredentialOption(getSignInWithGoogleOptionBuilder.build());
         }
@@ -251,15 +251,9 @@ public class GoogleSignInHelper {
     };
   }
 
-  /** Always presents the Sign in with Google picker. */
-  public static Task<AuthorizationResult> signInLegacy() {
-    task = signInFunction.apply(true);
-    return task;
-  }
-
-  /** Prefers an already authorized account and may complete without any UI. */
+  /** Starts sign-in with the UI selected by useBottomSheet in configure. */
   public static Task<AuthorizationResult> signIn() {
-    task = signInFunction.apply(false);
+    task = signInFunction.get();
     return task;
   }
 

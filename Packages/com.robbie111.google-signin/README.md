@@ -14,9 +14,8 @@ Also, this new system seem like it did not support email hint. And now require W
 ```C#
         GoogleSignIn.Configuration = new GoogleSignInConfiguration() {
             RequestEmail = true,
-            RequestProfile = true,
-            RequestIdToken = true,
-            RequestAuthCode = false, // Editor/desktop GIS returns ID tokens only
+            RequestAuthCode = false, // ignored with a warning on Editor/desktop
+            AndroidSignInStyle = AndroidSignInStyle.Popup, // or BottomSheet; Android only
             // must be web client ID, not android client ID
             WebClientId = "XXXXXXXXX-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.apps.googleusercontent.com",
 #if UNITY_EDITOR || UNITY_STANDALONE
@@ -25,21 +24,29 @@ Also, this new system seem like it did not support email hint. And now require W
         };
 ```
 
-Requires Unity 2021.3 or newer. The sample project uses 6000.3.18f1.
+Requires Unity 2022.3 or newer. The sample project uses 6000.3.18f1.
 
 ## Sign-in behavior
 
-This package supports explicit sign-in requests only. `SignIn()` and
-`SignInLegacy()` use the same interactive flow on iOS, Editor and desktop.
-Only Android retains separate credential request paths for the two methods.
-The Async and Future variants follow the same platform behavior. There is no
-silent or cache-only login API.
+This package supports explicit sign-in requests only, through a single
+`SignIn()` entry point (plus its `SignInAsync()` and `SignInFuture()` variants).
+There is no silent or cache-only login API. The ID token and the profile fields
+(`DisplayName`, `GivenName`, `FamilyName`, `ImageUrl`) are always returned;
+`Email` requires `RequestEmail = true`.
+
+| Platform | `SignIn()` |
+|---|---|
+| Android | Credential Manager UI chosen by `AndroidSignInStyle`: `Popup` (default, `GetSignInWithGoogleOption`) or `BottomSheet` (`GetGoogleIdOption`) |
+| iOS | `signInWithPresentingViewController` |
+| Editor / desktop | Interactive localhost GIS page |
+
+`AndroidSignInStyle` is read once, when `DefaultInstance` is created.
 
 ## Editor / desktop sign-in
 
 Editor and Windows/macOS/Linux standalone players use Google Identity Services (GIS)
 in the system browser. Set `WebClientId` to an OAuth client of type **Web application**
-and set `RequestIdToken = true`. A client secret is not required.
+A client secret is not required.
 
 In Google Cloud Console, add both entries to **Authorized JavaScript origins**:
 
@@ -54,21 +61,20 @@ the local Unity listener. If you change `DesktopLoginPort`, register the matchin
 origin as well. The port is fixed per configuration; if another process occupies
 it, sign-in reports `DEVELOPER_ERROR` instead of choosing an unregistered port.
 
-Both `SignIn()` and `SignInLegacy()` open a local page with the official Google sign-in button and a
+`SignIn()` opens a local page with the official Google sign-in button and a
 cancel button. Click the Google button, choose an account, then return to Unity
 when the page reports success. The listener accepts one sign-in at a time, closes
 after completion, and times out after 120 seconds if no result arrives. Closing
 the browser tab alone may therefore finish as `TIMEOUT`; the page's cancel button
 or `SignOut()` completes the pending request as `CANCELED`.
 
-The result contains `IdToken` when requested, plus `UserId` and `DisplayName` from
-the JWT claims. `RequestEmail` and `RequestProfile` control the remaining profile
-fields. No token-exchange or user-info API call is made. `RequestAuthCode = true`
-is rejected on Editor/desktop because this flow does not return authorization
-codes or access/refresh tokens. Additional Google API scopes are not requested.
+The result contains `IdToken`, `UserId` and the profile fields from the JWT
+claims; `Email` only when `RequestEmail` is true. No token-exchange or user-info
+API call is made. This flow does not return authorization codes or access/refresh
+tokens, so `RequestAuthCode = true` is ignored with a warning and `AuthCode` stays
+null. Additional Google API scopes are not requested.
 
-Neither method reuses a cached token; each call starts the same explicit browser
-login. `ForceTokenRefresh` is retained for compatibility but has no effect on
+No cached token is reused; each call starts an explicit browser login. `ForceTokenRefresh` is retained for compatibility but has no effect on
 Editor/desktop. `SignOut()` cancels a pending request and releases its listener.
 It does not sign the browser out of Google. `Disconnect()` is not implemented
 for this desktop flow.
@@ -77,8 +83,7 @@ The localhost response is bound to its request using a random session path, orig
 and nonce checks. JWT issuer, audience and expiry are checked for response matching,
 **not cryptographic signature verification**. Send the original ID
 token to your backend, and verify Google's signature and token claims there before
-trusting the identity. Do not log the token. Android retains its existing native
-request paths; both iOS methods call `signInWithPresentingViewController`.
+trusting the identity. Do not log the token.
 
 References: [GIS setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid),
 [JavaScript API](https://developers.google.com/identity/gsi/web/reference/js-reference),
@@ -88,18 +93,20 @@ References: [GIS setup](https://developers.google.com/identity/gsi/web/guides/ge
 
 | Option | Android | iOS | Editor / desktop |
 |---|---|---|---|
-| `AccountName` | Unsupported; ignored by both entry points | Optional user ID/email `hint` | Optional GIS `login_hint` |
-| `HidePopups` | Credential Manager selection options described below | Ignored | Ignored |
+| `AccountName` | Unsupported; ignored | Optional user ID/email `hint` | Optional GIS `login_hint` |
+| `AndroidSignInStyle` | `Popup` (default) or `BottomSheet` | Ignored | Ignored |
+| `HidePopups` | `BottomSheet` only, described below | Ignored | Ignored |
 
 `AccountName` is a hint, not a restriction to a specific account. Null or empty
 means no hint; setting it to either clears the previous hint during iOS
 configuration. Account names are never passed as ID-token nonces.
 
-On Android, `HidePopups = true` sets `preferImmediatelyAvailableCredentials` for
-both entry points. For `SignIn()`, it also sets `filterByAuthorizedAccounts` and
+On Android with `AndroidSignInStyle.BottomSheet`, `HidePopups = true` sets
+`preferImmediatelyAvailableCredentials`, `filterByAuthorizedAccounts` and
 `autoSelectEnabled` to true, so only previously authorized accounts are eligible
 and automatic selection may occur. It does not guarantee that all UI is hidden.
-The default is false; this option is not tied to `UseGameSignIn`.
+With `Popup` it is ignored, because preferring immediately available credentials
+could make the request fail instead of showing the dialog. The default is false.
 
 ## Installation
 
@@ -109,49 +116,29 @@ The package lives in a subfolder of its repository, so the `?path=` query is req
 {
   "dependencies": {
     "com.robbie111.google-signin": "https://github.com/robbie-111/google-signin-unity.git?path=Packages/com.robbie111.google-signin"
-  },
-  "scopedRegistries": [
-    {
-      "name": "package.openupm.com",
-      "url": "https://package.openupm.com",
-      "scopes": ["com.google.external-dependency-manager"]
-    }
-  ]
+  }
 }
 ```
 
-The scoped registry is what resolves `com.google.external-dependency-manager` (EDM4U), which this package depends on. Google does not publish EDM4U to a Unity registry, so OpenUPM's mirror is the only source a `package.json` dependency can resolve from. `com.unity.nuget.newtonsoft-json` comes from Unity's own registry and needs no setup.
+`com.unity.external-dependency-manager` (Unity's External Dependency Manager, which resolves `Editor/GoogleSignInDependencies.xml`) and `com.unity.nuget.newtonsoft-json` both resolve from Unity's registry with no extra setup. Install only one External Dependency Manager: if the project already has Google's EDM4U (`com.google.external-dependency-manager` or an `Assets/ExternalDependencyManager` copy), remove it.
 
 Append `#v1.0.0` to the Git URL to pin a release.
 
-Also, [New version of iOS recommend](https://developers.google.com/identity/sign-in/ios/quick-migration-guide#google_sign-in_sdk_v700) that we should set `GIDClientID` and `GIDServerClientID` into Info.plist
+## iOS setup
 
-So I have add an editor tool `PListProcessor` that look for plist files in the project, extract `CLIENT_ID` and `WEB_CLIENT_ID` property of the plist which contain the `BUNDLE_ID` with the same name as bundle identifier of the project
+The iOS client ID has a single source: the reversed client ID URL scheme.
+Add `com.googleusercontent.apps.{YourCloudProjectID}-yyyy…` (the
+`REVERSED_CLIENT_ID` of your iOS OAuth client) under **Player Settings > iOS >
+Supported URL schemes**. At build time `GoogleSignInPostBuildProcessor` reverses
+it and writes `GIDClientID` into the generated Info.plist, and the runtime
+configures `GIDSignIn` only from that key, so the callback scheme and the client
+ID cannot disagree. Without the scheme the build logs a warning and `SignIn()`
+reports `DEVELOPER_ERROR`.
 
-The plist file in the project should be downloaded from Google Cloud Console credential page
-
-Select iOS credential and download at ⬇ button
-
-```xml
-<!-- This plist was the default format downloaded from your google cloud console -->
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CLIENT_ID</key> 
-	<string>{YourCloudProjectID}-yyyyyYYYYyyyyYYYYYYYYYYYYYYyyyyyy.apps.googleusercontent.com</string>
-	<key>REVERSED_CLIENT_ID</key>
-	<string>com.googleusercontent.apps.{YourCloudProjectID}-yyyyyYYYYyyyyYYYYYYYYYYYYYYyyyyyy</string>
-	<key>PLIST_VERSION</key>
-	<string>1</string>
-	<key>BUNDLE_ID</key>
-	<string>com.{YourCompany}.{YourProductName}</string>
-<!-- Optional, These 2 lines below should be added manually if you need ServerAuthCode -->
-  <key>WEB_CLIENT_ID</key>
-  <string>{YourCloudProjectID}-zzzZZZZZZZZZZZZZZzzzzzzzzzzZZZzzz.apps.googleusercontent.com</string>
-</dict>
-</plist>
-```
+The server client ID is taken from `WebClientId` at runtime; nothing needs to be
+added to a plist. GoogleSignIn-iOS 10.1.0 is resolved through the External Dependency Manager, as a Swift
+package when its Swift Package Manager integration is on (the default) or as a
+CocoaPod otherwise.
 
 ### Document below is original README, some information might be outdated
 
@@ -268,14 +255,13 @@ Make sure to copy the google-services.json and/or GoogleService-Info.plist to yo
 
 Then to use Google SignIn with Firebase Auth, you need to request an ID token when authenticating.
 The steps are:
-1. Configure Google SignIn to request an id token and set the web client id as described above.
-2. Call __SignIn()__ (or __SignInLegacy()__).
+1. Set the web client id as described above (the ID token is always returned).
+2. Call __SignIn()__.
 3. When handling the response, use the ID token to create a Firebase Credential.
 4. Call Firebase Auth method  __SignInWithCredential()__.
 
 ```
     GoogleSignIn.Configuration = new GoogleSignInConfiguration {
-      RequestIdToken = true,
       // Copy this value from the google-service.json file.
       // oauth_client with type == 3
       WebClientId = "1072123000000-iacvb7489h55760s3o2nf1xxxxxxxx.apps.googleusercontent.com"

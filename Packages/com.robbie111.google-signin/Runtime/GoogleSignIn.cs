@@ -27,22 +27,19 @@ namespace Google
     /// </summary>
     /// <remarks>This class implements the GoogleSignInAPI for Unity.
     /// Typical usage is to set the Configuration options as needed, then
-    /// get the DefaultInstance and call SignInLegacy or SignIn.  See
+    /// get the DefaultInstance and call SignIn.  See
     /// the <a href="https://developers.google.com/identity">
     /// Google Sign-In API documentation for more details.</a>
     /// <para>
     /// <code>
     /// private static readonly GoogleSignInConfiguration configuration =
     ///                        new GoogleSignInConfiguration {
-    ///                          WebClientId = "<your client id here >",
-    ///                          RequestIdToken = true
+    ///                          WebClientId = "<your client id here >"
     ///                        };
     ///
     /// public void OnSignIn() {
     ///   GoogleSignIn.Configuration = configuration;
-    ///   GoogleSignIn.Configuration.UseGameSignIn = false;
-    ///   GoogleSignIn.Configuration.RequestIdToken = true;
-    ///   GoogleSignIn.DefaultInstance.SignInLegacy().ContinueWith(
+    ///   GoogleSignIn.DefaultInstance.SignIn().ContinueWith(
     ///           OnAuthenticationFinished);
     /// }
     /// </code>
@@ -117,33 +114,13 @@ namespace Google
             impl.EnableDebugLogging(flag);
         }
 
-        /// <summary>Starts the authentication process.</summary>
-        /// <remarks>
-        /// The authenication process is started and may display account picker
-        /// popups and consent prompts based on the state of authentication and
-        /// the requested elements.
-        /// </remarks>
-        public Task<GoogleSignInUser> SignInLegacy()
-        {
-            var tcs = new TaskCompletionSource<GoogleSignInUser>();
-            SignInHelperObject.Instance.StartCoroutine(impl.SignInLegacy().WaitForResult(tcs));
-            return tcs.Task;
-        }
-
-        public Task<GoogleSignInUser> SignInLegacyAsync()
-        {
-            var tcs = new TaskCompletionSource<GoogleSignInUser>();
-            impl.SignInLegacy().WaitForResultAsync(tcs).ContinueWith((task) => { });
-            return tcs.Task;
-        }
-
-        public Future<GoogleSignInUser> SignInLegacyFuture() => impl.SignInLegacy();
-
         /// <summary>Starts an explicit authentication request.</summary>
         /// <remarks>
-        /// On Editor, desktop and iOS, this uses the same interactive sign-in flow
-        /// as SignInLegacy(). Android retains its separate credential request path.
-        /// This method does not provide a cache-only or silent sign-in API.
+        /// May display account picker popups and consent prompts. On Android the
+        /// UI is chosen by Configuration.AndroidSignInStyle (Popup by default, or
+        /// BottomSheet). iOS, Editor and desktop always use their single
+        /// interactive flow. This method does not provide a cache-only or silent
+        /// sign-in API.
         /// </remarks>
         public Task<GoogleSignInUser> SignIn()
         {
@@ -225,7 +202,6 @@ namespace Google
 
     internal interface ISignInImpl
     {
-        Future<GoogleSignInUser> SignInLegacy();
         Future<GoogleSignInUser> SignIn();
         void EnableDebugLogging(bool flag);
         void SignOut();

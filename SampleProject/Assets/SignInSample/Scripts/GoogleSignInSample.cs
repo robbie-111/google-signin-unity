@@ -45,18 +45,16 @@ public class GoogleSignInSample : MonoBehaviour
 #if UNITY_EDITOR || UNITY_STANDALONE
             DesktopLoginPort = desktopLoginPort,
 #endif
-            WebClientId = webClientId,
-            RequestIdToken = true
+            WebClientId = webClientId
         };
     }
 
     public void OnSignIn()
     {
         GoogleSignIn.Configuration = configuration;
-        GoogleSignIn.Configuration.UseGameSignIn = false;
-        AddStatusText("Calling SignInLegacy");
+        AddStatusText("Calling SignIn");
 
-        GoogleSignIn.DefaultInstance.SignInLegacy().ContinueWith(OnAuthenticationFinished,
+        GoogleSignIn.DefaultInstance.SignIn().ContinueWith(OnAuthenticationFinished,
             TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -104,29 +102,17 @@ public class GoogleSignInSample : MonoBehaviour
         }
     }
 
-    // Keep this historical method name for serialized scene button bindings.
-    // SignIn is an explicit login request, not a silent or cache-only login.
+    // OnSignInSilently and OnGamesSignIn are kept only because SampleScene's
+    // buttons bind to them by name. Silent and Games sign-in no longer exist;
+    // both start the same explicit SignIn as OnSignIn.
     public void OnSignInSilently()
     {
-        GoogleSignIn.Configuration = configuration;
-        GoogleSignIn.Configuration.UseGameSignIn = false;
-        AddStatusText("Calling SignIn");
-
-        GoogleSignIn.DefaultInstance.SignIn().ContinueWith(OnAuthenticationFinished,
-            TaskScheduler.FromCurrentSynchronizationContext());
+        OnSignIn();
     }
-
 
     public void OnGamesSignIn()
     {
-        GoogleSignIn.Configuration = configuration;
-        GoogleSignIn.Configuration.UseGameSignIn = true;
-        GoogleSignIn.Configuration.RequestIdToken = false;
-
-        AddStatusText("Calling Games SignInLegacy");
-
-        GoogleSignIn.DefaultInstance.SignInLegacy().ContinueWith(OnAuthenticationFinished,
-            TaskScheduler.FromCurrentSynchronizationContext());
+        OnSignIn();
     }
 
     private List<string> messages = new List<string>();

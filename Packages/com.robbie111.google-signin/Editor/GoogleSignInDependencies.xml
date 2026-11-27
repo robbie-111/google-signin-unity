@@ -11,14 +11,15 @@
 
   <!-- iOS Cocoapod dependencies can be specified by each iosPod element. -->
   <iosPods>
-    <iosPod name="GoogleSignIn" version="~> 9.0.0" bitcodeEnabled="false" />
+    <iosPod name="GoogleSignIn" version="10.1.0" bitcodeEnabled="false" />
   </iosPods>
 
-  <!-- Swift Package Manager dependency, used instead of the iosPod above
-    on EDM4U 1.2.187+ (replacesPod prevents double inclusion). -->
-  <remoteSwiftPackage url="https://github.com/google/GoogleSignIn-iOS"
-                      version="9.0.0"
-                      upToNextMajor="true">
+  <!-- GoogleSignIn 10.1.0 is the last CocoaPods release; newer versions ship
+       only via Swift Package Manager. The External Dependency Manager uses this
+       Swift package when its Swift Package Manager integration is on (the
+       default) and falls back to the pod above otherwise; replacesPod prevents
+       double inclusion. -->
+  <remoteSwiftPackage url="https://github.com/google/GoogleSignIn-iOS.git" version="10.1.0">
     <swiftPackage name="GoogleSignIn" replacesPod="GoogleSignIn"/>
   </remoteSwiftPackage>
 </dependencies>

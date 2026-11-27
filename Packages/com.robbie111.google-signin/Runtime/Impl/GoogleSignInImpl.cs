@@ -23,6 +23,7 @@ namespace Google.Impl
     using System.Collections.Generic;
     using System.Runtime.InteropServices;
     using UnityEngine;
+    using UnityEngine.Scripting;
 
 #if UNITY_2022_2_OR_NEWER
 #else
@@ -42,16 +43,28 @@ namespace Google.Impl
                     scopes.AddRange(configuration.AdditionalScopes);
                 }
 
-                GoogleSignIn_Configure(SelfPtr(), configuration.UseGameSignIn,
+#if UNITY_ANDROID
+                GoogleSignIn_Configure(SelfPtr(),
                     configuration.WebClientId,
                     configuration.RequestAuthCode,
                     configuration.ForceTokenRefresh,
                     configuration.RequestEmail,
-                    configuration.RequestIdToken,
+                    configuration.HidePopups,
+                    configuration.AndroidSignInStyle == AndroidSignInStyle.BottomSheet,
+                    scopes.ToArray(),
+                    scopes.Count,
+                    configuration.AccountName);
+#else
+                GoogleSignIn_Configure(SelfPtr(),
+                    configuration.WebClientId,
+                    configuration.RequestAuthCode,
+                    configuration.ForceTokenRefresh,
+                    configuration.RequestEmail,
                     configuration.HidePopups,
                     scopes.ToArray(),
                     scopes.Count,
                     configuration.AccountName);
+#endif
             }
         }
 
@@ -59,20 +72,6 @@ namespace Google.Impl
         public void EnableDebugLogging(bool flag)
         {
             GoogleSignIn_EnableDebugLogging(SelfPtr(), flag);
-        }
-
-        /// <summary>
-        /// Starts the authentication process.
-        /// </summary>
-        /// <remarks>
-        /// The authenication process is started and may display account picker
-        /// popups and consent prompts based on the state of authentication and
-        /// the requested elements.
-        /// </remarks>
-        public Future<GoogleSignInUser> SignInLegacy()
-        {
-            IntPtr nativeFuture = GoogleSignIn_SignInLegacy(SelfPtr());
-            return new Future<GoogleSignInUser>(new NativeFuture(nativeFuture));
         }
 
         /// <summary>
@@ -113,52 +112,55 @@ namespace Google.Impl
 		return new AndroidJavaObject("com.google.googlesignin.GoogleSignInHelper").GetRawObject();
 	}
 
-	static bool GoogleSignIn_Configure(HandleRef googleSignInHelper,
-		bool useGameSignIn, string webClientId,
+	// Argument order must match GoogleSignInHelper.configure exactly; CallStatic is positional.
+	static void GoogleSignIn_Configure(HandleRef googleSignInHelper,
+		string webClientId,
 		bool requestAuthCode, bool forceTokenRefresh, bool requestEmail,
-		bool requestIdToken, bool hidePopups, string[] additionalScopes,
-		int scopeCount, string accountName)
+		bool hidePopups, bool useBottomSheet,
+		string[] additionalScopes, int scopeCount, string accountName)
 	{
 		GoogleSignInHelper.CallStatic("configure",
-			useGameSignIn,
 			webClientId,
 			requestAuthCode,
 			forceTokenRefresh,
 			requestEmail,
-			requestIdToken,
 			hidePopups,
+			useBottomSheet,
 			accountName,
 			additionalScopes,
 			new SignInListener());
-
-		return !useGameSignIn;
 	}
 
 	static AndroidJavaObject googleIdTokenCredential;
 	static AndroidJavaObject authorizationResult;
 
+	// Java calls these methods by name through AndroidJavaProxy, so keep them from being stripped.
 	public class SignInListener : AndroidJavaProxy
 	{
 		public SignInListener() : base("com.google.googlesignin.IListener") { }
 
+		[Preserve]
 	    public void onAuthenticated(AndroidJavaObject _googleIdTokenCredential)
 		{
 			googleIdTokenCredential?.Dispose();
 			googleIdTokenCredential = _googleIdTokenCredential;
 		}
 
+		[Preserve]
     	public void onAuthorized(AndroidJavaObject _authorizationResult)
 		{
 			authorizationResult?.Dispose();
 			authorizationResult = _authorizationResult;
 		}
 
+		[Preserve]
 		public void onFailure(AndroidJavaObject exception)
 		{
 			Debug.LogErrorFormat("onFailure {0} : {1}",exception?.Call<AndroidJavaObject>("getClass").Call<string>("toString"),exception?.Call<string>("getMessage"));
 			exception.Dispose();
 		}
 
+		[Preserve]
 		public void onCanceled() {
 			googleIdTokenCredential?.Dispose();
 			authorizationResult?.Dispose();
@@ -166,11 +168,6 @@ namespace Google.Impl
 	}
 
 	static void GoogleSignIn_EnableDebugLogging(HandleRef self, bool flag) => GoogleSignInHelper.CallStatic("enableDebugLogging",flag);
-
-	static IntPtr GoogleSignIn_SignInLegacy(HandleRef self)
-	{
-		return GoogleSignInHelper.CallStatic<AndroidJavaObject>("signInLegacy").GetRawObject();
-	}
 
 	static IntPtr GoogleSignIn_SignIn(HandleRef self)
 	{
@@ -256,14 +253,11 @@ namespace Google.Impl
         static extern void GoogleSignIn_EnableDebugLogging(HandleRef self, bool flag);
 
         [DllImport(DllName)]
-        static extern bool GoogleSignIn_Configure(HandleRef self,
-            bool useGameSignIn, string webClientId,
+        static extern void GoogleSignIn_Configure(HandleRef self,
+            string webClientId,
             bool requestAuthCode, bool forceTokenRefresh, bool requestEmail,
-            bool requestIdToken, bool hidePopups, string[] additionalScopes,
+            bool hidePopups, string[] additionalScopes,
             int scopeCount, string accountName);
-
-        [DllImport(DllName)]
-        static extern IntPtr GoogleSignIn_SignInLegacy(HandleRef self);
 
         [DllImport(DllName)]
         static extern IntPtr GoogleSignIn_SignIn(HandleRef self);

@@ -29,17 +29,7 @@ Pin a specific revision by appending an anchor, for example `...google-signin#v1
 
 ### Dependencies
 
-The package declares two dependencies. `com.unity.nuget.newtonsoft-json` resolves from Unity's registry with no extra setup. `com.google.external-dependency-manager` (EDM4U) does not — Google does not publish it to a Unity registry, so add the OpenUPM registry to your `manifest.json`:
-
-```json
-"scopedRegistries": [
-  {
-    "name": "package.openupm.com",
-    "url": "https://package.openupm.com",
-    "scopes": ["com.google.external-dependency-manager"]
-  }
-]
-```
+Requires Unity 2022.3 or newer. `com.unity.external-dependency-manager` (Unity's External Dependency Manager, which resolves `Editor/GoogleSignInDependencies.xml`) and `com.unity.nuget.newtonsoft-json` both resolve from Unity's registry with no extra setup. Install only one External Dependency Manager: if the project already has Google's EDM4U (`com.google.external-dependency-manager` or an `Assets/ExternalDependencyManager` copy), remove it.
 
 ## Migrating from `com.google.signin`
 

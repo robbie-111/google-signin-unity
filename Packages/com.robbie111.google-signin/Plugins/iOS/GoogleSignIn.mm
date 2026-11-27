@@ -197,17 +197,26 @@ void GoogleSignIn_EnableDebugLogging(void *unused, bool flag) {
  * Configures the GIDSignIn instance.  The first parameter is unused in iOS.
  * It is here to make the API between Android and iOS uniform.
  */
-bool GoogleSignIn_Configure(void *unused, bool useGameSignIn,
+void GoogleSignIn_Configure(void *unused,
                             const char *webClientId, bool requestAuthCode,
                             bool forceTokenRefresh, bool requestEmail,
-                            bool requestIdToken, bool hidePopups,
+                            bool hidePopups,
                             const char **additionalScopes, int scopeCount,
                             const char *accountName) {
-    if (webClientId) {
-      NSLog(@"Configure webClientId at runtime");
-      GIDConfiguration* config = [GIDSignIn sharedInstance].configuration;
-      [GIDSignIn sharedInstance].configuration = [[GIDConfiguration alloc] initWithClientID:config.clientID serverClientID:[NSString stringWithUTF8String:webClientId] hostedDomain:config.hostedDomain openIDRealm:config.openIDRealm];
+    // The iOS client ID has a single source: the post-build processor writes
+    // GIDClientID into Info.plist from the reversed-client-id URL scheme.
+    NSString *clientId = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"GIDClientID"];
+    GIDConfiguration *config = nil;
+    if (clientId.length == 0) {
+        NSLog(@"GoogleSignIn: no GIDClientID in Info.plist. Add the "
+              @"com.googleusercontent.apps.* URL scheme in Player Settings.");
+    } else if (webClientId && webClientId[0] != '\0') {
+        config = [[GIDConfiguration alloc] initWithClientID:clientId
+                                             serverClientID:[NSString stringWithUTF8String:webClientId]];
+    } else {
+        config = [[GIDConfiguration alloc] initWithClientID:clientId];
     }
+    [GIDSignIn sharedInstance].configuration = config;
 
     int scopeSize = scopeCount;
     if (scopeSize) {
@@ -221,14 +230,19 @@ bool GoogleSignIn_Configure(void *unused, bool useGameSignIn,
     [GoogleSignInHandler sharedInstance]->loginHint =
         (accountName && accountName[0] != '\0')
             ? [NSString stringWithUTF8String:accountName] : nil;
-
-    return !useGameSignIn;
 }
 
 /**
  Starts the sign-in process.  Returns and error result if error, null otherwise.
  */
 static SignInResult *startSignIn() {
+  if (![GIDSignIn sharedInstance].configuration) {
+    NSLog(@"ERROR: GoogleSignIn is not configured with an iOS client ID.");
+    // Returned to the caller, should be deleted by calling
+    // GoogleSignIn_DisposeFuture().
+    return new SignInResult{.result_code = g_StatusCode_DEVELOPER_ERROR,
+                            .finished = true};
+  }
   bool busy = false;
   [resultLock lock];
   if (!currentResult_ || currentResult_->finished) {
@@ -253,26 +267,21 @@ static SignInResult *startSignIn() {
 /**
  * Sign-In.  The return value is a pointer to the currentResult object.
  */
-void *GoogleSignIn_SignInLegacy() {
+void *GoogleSignIn_SignIn() {
   SignInResult *result = startSignIn();
   if (!result) {
     [[GIDSignIn sharedInstance] signInWithPresentingViewController:UnityGetGLViewController()
                                 hint:[GoogleSignInHandler sharedInstance]->loginHint
                                 completion:^(GIDSignInResult *result, NSError *error) {
         GIDGoogleUser *user = result.user;
-        currentResult_.get()->serverAuthCode = result.serverAuthCode;
+        if (currentResult_) {
+          currentResult_->serverAuthCode = result.serverAuthCode;
+        }
         [[GoogleSignInHandler sharedInstance] signIn:[GIDSignIn sharedInstance] didSignInForUser:user withError:error];
     }];
     result = currentResult_.get();
   }
   return result;
-}
-
-/**
- * Explicit sign-in, identical to SignInLegacy on iOS.
- */
-void *GoogleSignIn_SignIn() {
-  return GoogleSignIn_SignInLegacy();
 }
 
 void GoogleSignIn_Signout() {
@@ -334,7 +343,7 @@ static size_t CopyNSString(NSString *src, char *dest, size_t len) {
 
 size_t GoogleSignIn_GetServerAuthCode(SignInResult *result, char *buf,
                                       size_t len) {
-    NSString *val = result->serverAuthCode;
+    NSString *val = result ? result->serverAuthCode : nil;
     return CopyNSString(val, buf, len);
 }
 

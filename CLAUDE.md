@@ -78,7 +78,9 @@ for m in $(git ls-files | grep '\.meta$'); do [ -e "${m%.meta}" ] || echo "ORPHA
 
 **Platform-specific configuration options.** `AccountName` is an optional user ID/email hint: iOS forwards it as `hint` and clears the stored hint for null/empty configuration; Editor/Standalone forwards it as GIS `login_hint`. Android retains the shared argument but ignores it because the credential request API has no account-name hint. Never pass an account name to `setNonce`. The desktop flow generates its own random nonce independently.
 
-`HidePopups` is Android-only: both entry points pass it to `setPreferImmediatelyAvailableCredentials`; `SignIn()` also passes it to `setFilterByAuthorizedAccounts` and `setAutoSelectEnabled`. It does not guarantee that no UI appears and is not dependent on `UseGameSignIn`. iOS and Editor/Standalone ignore it. Keep its current behavior when changing unrelated sign-in code.
+`AndroidSignInStyle` (Android-only, not platform-gated) picks the UI: `Popup` (default) → `GetSignInWithGoogleOption`; `BottomSheet` → `GetGoogleIdOption`. It is passed to Java `configure()` as `useBottomSheet` and, like every configuration field, read only when `DefaultInstance` is created.
+
+`HidePopups` applies only to `BottomSheet`: it drives `setPreferImmediatelyAvailableCredentials` (as `useBottomSheet && hideUiPopups`), `setFilterByAuthorizedAccounts` and `setAutoSelectEnabled`. It is ignored for `Popup`, where preferring immediate credentials could fail the request instead of showing the dialog. It does not guarantee that no UI appears. iOS and Editor/Standalone ignore it. Keep its current behavior when changing unrelated sign-in code.
 
 **Do not reintroduce `System.Web`.** The runtime package must remain compatible with `.NET Standard 2.1`. The desktop GIS flow uses JSON callbacks rather than the old authorization-code query parser.
 
@@ -96,7 +98,7 @@ GoogleSignIn (static facade, Google namespace)
 
 ### Implementation selection is order-sensitive
 
-`Runtime/GoogleSignIn.cs:88-95` checks `#if UNITY_EDITOR || UNITY_STANDALONE` **before** `#elif UNITY_ANDROID || UNITY_IOS`. Consequence: **play mode always runs the desktop GIS flow**, even with the build target set to Android or iOS. Native paths can only be exercised in a real device build. Keep this in mind before concluding a native change "works".
+`Runtime/GoogleSignIn.cs:93-100` checks `#if UNITY_EDITOR || UNITY_STANDALONE` **before** `#elif UNITY_ANDROID || UNITY_IOS`. Consequence: **play mode always runs the desktop GIS flow**, even with the build target set to Android or iOS. Native paths can only be exercised in a real device build. Keep this in mind before concluding a native change "works".
 
 ### Async model
 
@@ -111,37 +113,37 @@ GoogleSignIn.DefaultInstance.SignIn()
 
 ### Explicit sign-in only
 
-`SignIn()` and `SignInLegacy()` are explicit sign-in entry points. Only Android retains different credential request paths. Do not add silent restoration or cache-only login to the other platforms.
+`SignIn()` is the single explicit sign-in entry point (`SignInLegacy()` was removed). Do not add silent restoration, cache-only login or a GMS fallback.
 
-| | `SignInLegacy()` | `SignIn()` |
-|---|---|---|
-| Android | Existing `GetSignInWithGoogleOption` request | Existing `GetGoogleIdOption` request |
-| iOS | `signInWithPresentingViewController` | Delegates to `GoogleSignIn_SignInLegacy` |
-| Editor / Standalone | Interactive localhost GIS page | Delegates to `SignInLegacy()` |
+| | `SignIn()` |
+|---|---|
+| Android | `GetSignInWithGoogleOption` (`Popup`) or `GetGoogleIdOption` (`BottomSheet`), per `AndroidSignInStyle` |
+| iOS | `signInWithPresentingViewController` |
+| Editor / Standalone | Interactive localhost GIS page |
 
-All Task, Async and Future variants use these same underlying methods. `SUCCESS_CACHE` and its handling in the shared `Future<T>` bridge remain for compatibility, but the desktop implementation does not return cached results. The sample's historical `OnSignInSilently` method name is retained only for serialized scene bindings; it calls the explicit `SignIn()` API.
+`SignInAsync()` and `SignInFuture()` use the same underlying method. The ID token and profile fields are always returned (`RequestIdToken`, `RequestProfile` and `UseGameSignIn` were removed); `Email` still depends on `RequestEmail`. `SUCCESS_CACHE` and its handling in the shared `Future<T>` bridge remain for compatibility, but the desktop implementation does not return cached results. The sample's historical `OnSignInSilently` and `OnGamesSignIn` method names are retained only for serialized scene bindings; both call `OnSignIn()`.
 
-### Android (`Runtime/Impl/GoogleSignInImpl.cs:98-229`)
+### Android (`Runtime/Impl/GoogleSignInImpl.cs:107-236`)
 
-Pure JNI, **no `UnitySendMessage` anywhere in the repo**. C# calls the all-static Java class `com.google.googlesignin.GoogleSignInHelper` (`Plugins/Android/src/main/java/com/google/googlesignin/GoogleSignInHelper.java`, made static so sign-in can repeat), and receives results through `SignInListener : AndroidJavaProxy` implementing `IListener`.
+Pure JNI, **no `UnitySendMessage` anywhere in the repo**. C# calls the all-static Java class `com.google.googlesignin.GoogleSignInHelper` (`Plugins/Android/src/main/java/com/google/googlesignin/GoogleSignInHelper.java`, made static so sign-in can repeat), and receives results through `SignInListener : AndroidJavaProxy` implementing `IListener` (its methods carry `[Preserve]` so IL2CPP does not strip them).
 
-`configure()` only builds and stores a closure; `signInLegacy()`/`signIn()` invoke it with different options. The flow is two chained calls: `CredentialManager.getCredentialAsync` (`GetSignInWithGoogleOption` or `GetGoogleIdOption`) → `onAuthenticated`, then `Identity.getAuthorizationClient().authorize()` with `requestOfflineAccess` → `onAuthorized` for the server auth code.
+`configure()` only builds and stores a `Supplier` closure; `signIn()` invokes it. The flow is two chained calls: `CredentialManager.getCredentialAsync` (`GetSignInWithGoogleOption` or `GetGoogleIdOption`) → `onAuthenticated`, then `Identity.getAuthorizationClient().authorize()` with `requestOfflineAccess` → `onAuthorized` for the server auth code.
 
 Two consequences worth knowing: results are cached in **static** fields (`googleIdTokenCredential`, `authorizationResult`) and the `Get*` accessors ignore their `HandleRef` argument entirely, so Android is effectively single-flight. And `GoogleIdTokenCredential` no longer exposes a numeric user ID, so `GoogleSignIn_GetUserId` base64url-decodes the id token's JWT payload and reads `sub` via Newtonsoft — that is why Newtonsoft.Json is a hard runtime dependency.
 
 ### iOS (`Plugins/iOS/`)
 
-`GoogleSignIn.mm:182-387` exports an `extern "C"` block that matches the `[DllImport("__Internal")]` declarations in `Runtime/Impl/GoogleSignInImpl.cs:231-301` **one-to-one**. All string getters use a two-pass convention (call with `null, 0` to get the required size, then fill the buffer) implemented on the C# side by `BaseObject.OutParamsToString`.
+`GoogleSignIn.mm:182-388` exports an `extern "C"` block that matches the `[DllImport("__Internal")]` declarations in `Runtime/Impl/GoogleSignInImpl.cs:237-307` **one-to-one**. All string getters use a two-pass convention (call with `null, 0` to get the required size, then fill the buffer) implemented on the C# side by `BaseObject.OutParamsToString`.
 
 The app controller is **not** hooked with `IMPL_APP_CONTROLLER_SUBCLASS`. `GoogleSignInAppController.mm:37-60` declares a `UnityAppController (GoogleSignInController)` category and swizzles three selectors in `+load` via `method_exchangeImplementations`, chaining to the original implementation before `[[GIDSignIn sharedInstance] handleURL:url]`.
 
-`GoogleSignIn.mm:31-50` maps `kGIDSignInErrorCode*` onto the Android `CommonStatusCodes` integers, so both platforms feed one `GoogleSignInStatusCode` enum. `GoogleSignIn_Configure` overrides only the *serverClientID* at runtime; the `clientID` itself comes from `GIDClientID` in Info.plist, written at post-build time (below).
+`GoogleSignIn.mm:31-50` maps `kGIDSignInErrorCode*` onto the Android `CommonStatusCodes` integers, so both platforms feed one `GoogleSignInStatusCode` enum. `GoogleSignIn_Configure` builds a fresh `GIDConfiguration` from `GIDClientID` in Info.plist (written at post-build time, below) plus `WebClientId` as the *serverClientID*. If `GIDClientID` is missing the configuration stays nil and `startSignIn()` returns `DEVELOPER_ERROR` instead of crashing.
 
 ### Editor / Standalone (`Runtime/Impl/GoogleSignInImplEditor.cs`)
 
-Both entry points start the same explicit GIS flow. An `HttpListener` serves a temporary local page on the configured fixed `DesktopLoginPort` (default 49215), and `Application.OpenURL` opens it in the system browser. The page uses `google.accounts.id.initialize` and `renderButton` in popup mode; it does not use One Tap. The callback posts its ID-token `credential` to the listener. No authorization-code exchange, client secret or user-info API request is used. `RequestAuthCode` is rejected with `DEVELOPER_ERROR`.
+`SignIn()` starts an explicit GIS flow. An `HttpListener` serves a temporary local page on the configured fixed `DesktopLoginPort` (default 49215), and `Application.OpenURL` opens it in the system browser. The page uses `google.accounts.id.initialize` and `renderButton` in popup mode; it does not use One Tap. The callback posts its ID-token `credential` to the listener. No authorization-code exchange, client secret or user-info API request is used. `RequestAuthCode` is ignored with a warning, leaving `AuthCode` null.
 
-Requests use a random session path and nonce, require same-origin loopback callbacks, and check JWT issuer, audience and expiry. JWT parsing is not signature verification: the consuming backend must verify the original token. `RequestIdToken`, `RequestEmail` and `RequestProfile` control returned fields. Never log the token.
+Requests use a random session path and nonce, require same-origin loopback callbacks, and check JWT issuer, audience and expiry. JWT parsing is not signature verification: the consuming backend must verify the original token. Only `RequestEmail` controls a returned field. Never log the token.
 
 There is no token cache or silent restore. `ForceTokenRefresh` has no effect on Editor/Standalone. Results are held in a per-request `SignInResult`, and a second concurrent request is rejected. A request finishes on success, error, explicit cancellation or a 120-second timeout and closes its listener. Network work avoids the Unity synchronization context; result completion returns to it. `SignOut()` cancels a pending request, and shutdown/domain reload also cancels it. `Disconnect()` remains unimplemented; it must not be documented as Google grant revocation.
 
@@ -151,34 +153,23 @@ Changes here are only correct if both sides move together:
 
 | If you change | Also update |
 |---|---|
-| A `[DllImport("__Internal")]` signature | the matching `extern "C"` export in `Plugins/iOS/GoogleSignIn.mm:182-387` |
-| A `GoogleSignInHelper` Java method signature | the `CallStatic` site in `Runtime/Impl/GoogleSignInImpl.cs:98-229` — **argument order is positional and unchecked** (`configure` passes `accountName` before `additionalScopes`) |
-| The `IListener` Java interface | `SignInListener : AndroidJavaProxy` in `Runtime/Impl/GoogleSignInImpl.cs:130-155` — method names are matched by string at runtime |
-| `GoogleSignInConfiguration` fields | `GoogleSignIn_Configure` on **both** impls plus the Java `configure` parameter list |
+| A `[DllImport("__Internal")]` signature | the matching `extern "C"` export in `Plugins/iOS/GoogleSignIn.mm:182-388` |
+| A `GoogleSignInHelper` Java method signature | the `CallStatic` site in `Runtime/Impl/GoogleSignInImpl.cs:107-236` — **argument order is positional and unchecked** (`configure` passes `hidePopups, useBottomSheet` and then `accountName` before `additionalScopes`) |
+| The `IListener` Java interface | `SignInListener : AndroidJavaProxy` in `Runtime/Impl/GoogleSignInImpl.cs:136-168` — method names are matched by string at runtime |
+| `GoogleSignInConfiguration` fields | `GoogleSignIn_Configure` on **both** impls plus the Java `configure` parameter list. The C# constructor calls an Android variant (with `useBottomSheet`) under `#if UNITY_ANDROID` and the iOS `DllImport` variant otherwise, so the two signatures differ |
 | `GoogleSignInStatusCode` | the iOS error mapping at `GoogleSignIn.mm:31-50` and Java `getStatus()` |
-| A sign-in entry point name | all four layers move together: Java `signInLegacy`/`signIn`, the `CallStatic` strings and `DllImport` names in `Runtime/Impl/GoogleSignInImpl.cs`, the `extern "C"` exports in `Plugins/iOS/GoogleSignIn.mm`, `ISignInImpl`, and the facade |
-| Android/iOS SDK versions | `Editor/GoogleSignInDependencies.xml` (currently `androidx.credentials 1.3.0`, `googleid 1.1.1`, `play-services-auth 21.3.0`; iOS GoogleSignIn 9.0.0 via both an `iosPod` and a `remoteSwiftPackage` with `replacesPod`) — the SPM entry needs EDM4U ≥ 1.2.187, which is why `package.json` pins it |
+| A sign-in entry point name | all four layers move together: Java `signIn`, the `CallStatic` strings and `DllImport` names in `Runtime/Impl/GoogleSignInImpl.cs`, the `extern "C"` exports in `Plugins/iOS/GoogleSignIn.mm`, `ISignInImpl`, and the facade |
+| Android/iOS SDK versions | `Editor/GoogleSignInDependencies.xml` (currently `androidx.credentials 1.3.0`, `googleid 1.1.1`, `play-services-auth 21.3.0`; iOS GoogleSignIn 10.1.0 — the last CocoaPods release — via both an `iosPod` and a `remoteSwiftPackage` with `replacesPod`) — resolved by Unity's `com.unity.external-dependency-manager`, which `package.json` pins |
 
 ## iOS Info.plist pipeline
 
-Two post-build processors write `GIDClientID` into the generated Xcode `Info.plist`, and **both are active**:
+`Editor/iOS/GoogleSignInPostBuildProcessor.cs` (`callbackOrder => 999`) is the only post-build step and the **only source of the iOS client ID**: it reverses the `com.googleusercontent.apps.*` entry from `PlayerSettings.iOS.iOSUrlSchemes` and writes it as `GIDClientID`. If no such scheme exists it logs a warning and writes nothing, and sign-in then reports `DEVELOPER_ERROR`. It does not write `GIDServerClientID`; the runtime passes `WebClientId` instead.
 
-- `Editor/iOS/PostBuildProcessor.cs` (class is confusingly named `GameBuilder`), `callbackOrder => 999` — the fallback: derives the client ID by reversing a `com.googleusercontent.apps.*` entry from `PlayerSettings.iOS.iOSUrlSchemes`.
-- `Editor/iOS/PListProcessor.cs`, `callbackOrder => 99999` — the real path, so it **wins**: finds the project `.plist` asset whose `BUNDLE_ID` matches the iOS bundle identifier, then writes `GIDClientID` from `CLIENT_ID`, appends `CFBundleURLTypes` with `REVERSED_CLIENT_ID`, and writes `GIDServerClientID` from `WEB_CLIENT_ID`. It throws `KeyNotFoundException` when those keys are absent.
-
-`WEB_CLIENT_ID` is **not** present in the plist downloaded from Google Cloud Console — it must be added by hand if server auth codes are needed. `Editor/iOS/PListImporter.cs` is a `ScriptedImporter` that merely makes `.plist` files importable as `TextAsset` so `AssetDatabase.FindAssets` can locate them. Client plists are credentials; keep them out of the repo.
+The former `PListProcessor` (which read project `.plist` assets for `CLIENT_ID`/`WEB_CLIENT_ID`) and `PListImporter` were removed. Do not reintroduce a second client-ID source — the URL scheme and the client ID must not be able to disagree.
 
 ## Publishing
 
-`com.google.external-dependency-manager` is **not** on Google's `unityregistry-pa.googleapis.com` (that URL 404s for it) and not on Unity's registry. Google ships EDM4U as a `.unitypackage` or a git URL, neither of which a `package.json` dependency can resolve. The only usable source is OpenUPM's mirror, so consumers need this scoped registry:
-
-```json
-"scopedRegistries": [
-  { "name": "package.openupm.com", "url": "https://package.openupm.com", "scopes": ["com.google.external-dependency-manager"] }
-]
-```
-
-`SampleProject/Packages/manifest.json` already carries it. `com.unity.nuget.newtonsoft-json` comes from Unity's registry and needs nothing.
+Both dependencies come from Unity's registry and need no scoped registry: `com.unity.external-dependency-manager` 2.1.1 (Unity's External Dependency Manager, which resolves `GoogleSignInDependencies.xml`, including the `remoteSwiftPackage` entry) and `com.unity.nuget.newtonsoft-json`. Unity's EDM requires Unity 2022.3, which is why `package.json` declares `"unity": "2022.3"`. Do not switch back to Google's EDM4U (`com.google.external-dependency-manager`): it is not on Unity's registry and would need an OpenUPM scoped registry. A consuming project must have only one EDM installed, so consumers that already use EDM4U must remove it.
 
 The layout is OpenUPM-compatible — OpenUPM auto-discovers a `package.json` in a subfolder, with no path field to configure. Publishing there additionally requires a semver git tag whose version **exactly** matches `package.json`'s `version` (mismatch fails with build error `E811`), a public GitHub repo, and a PR to `openupm/openupm`. None of that has been done yet; the repo currently has no tags.
 

@@ -39,7 +39,7 @@ namespace Google.Impl
             debugLogging = flag;
         }
 
-        public Future<GoogleSignInUser> SignInLegacy()
+        public Future<GoogleSignInUser> SignIn()
         {
             if (activeRequest != null)
                 return Failure("A desktop sign-in request is already in progress.");
@@ -95,11 +95,6 @@ namespace Google.Impl
             return new Future<GoogleSignInUser>(request.Result);
         }
 
-        public Future<GoogleSignInUser> SignIn()
-        {
-            return SignInLegacy();
-        }
-
         public void SignOut()
         {
             CancelActiveRequest();
@@ -115,8 +110,8 @@ namespace Google.Impl
                 throw new GoogleSignIn.SignInException(GoogleSignInStatusCode.DEVELOPER_ERROR,
                     "Set WebClientId to your Google Web application client ID.");
             if (configuration.RequestAuthCode)
-                throw new GoogleSignIn.SignInException(GoogleSignInStatusCode.DEVELOPER_ERROR,
-                    "Desktop GIS sign-in returns ID tokens only. Set RequestAuthCode to false.");
+                Debug.LogWarning("GoogleSignIn: Desktop GIS sign-in returns ID tokens only. " +
+                                 "RequestAuthCode is ignored and AuthCode will be null.");
             if (configuration.DesktopLoginPort < 1 || configuration.DesktopLoginPort > 65535)
                 throw new GoogleSignIn.SignInException(GoogleSignInStatusCode.DEVELOPER_ERROR,
                     "DesktopLoginPort must be between 1 and 65535.");
@@ -330,19 +325,16 @@ namespace Google.Impl
         {
             var user = new GoogleSignInUser
             {
-                IdToken = settings.RequestIdToken ? token : null,
+                IdToken = token,
                 UserId = StringClaim(claims, "sub"),
                 DisplayName = StringClaim(claims, "name"),
+                GivenName = StringClaim(claims, "given_name"),
+                FamilyName = StringClaim(claims, "family_name"),
                 Email = settings.RequestEmail ? StringClaim(claims, "email") : null
             };
-            if (settings.RequestProfile)
-            {
-                user.GivenName = StringClaim(claims, "given_name");
-                user.FamilyName = StringClaim(claims, "family_name");
-                if (Uri.TryCreate(StringClaim(claims, "picture"), UriKind.Absolute, out var picture) &&
-                    (picture.Scheme == Uri.UriSchemeHttps || picture.Scheme == Uri.UriSchemeHttp))
-                    user.ImageUrl = picture;
-            }
+            if (Uri.TryCreate(StringClaim(claims, "picture"), UriKind.Absolute, out var picture) &&
+                (picture.Scheme == Uri.UriSchemeHttps || picture.Scheme == Uri.UriSchemeHttp))
+                user.ImageUrl = picture;
 
             return user;
         }
@@ -375,7 +367,7 @@ namespace Google.Impl
             public readonly string ClientId;
             public readonly string AccountName;
             public readonly int Port;
-            public readonly bool RequestIdToken, RequestEmail, RequestProfile;
+            public readonly bool RequestEmail;
 
             public Settings(GoogleSignInConfiguration configuration)
             {
@@ -383,9 +375,7 @@ namespace Google.Impl
                 AccountName = string.IsNullOrWhiteSpace(configuration.AccountName)
                     ? null : configuration.AccountName.Trim();
                 Port = configuration.DesktopLoginPort;
-                RequestIdToken = configuration.RequestIdToken;
                 RequestEmail = configuration.RequestEmail;
-                RequestProfile = configuration.RequestProfile;
             }
         }
 
